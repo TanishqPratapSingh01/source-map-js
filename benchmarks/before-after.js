@@ -20,8 +20,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { parseArgs } = require('util');
-const { CASES } = require('./cases');
-const { FIXTURES, ensureFixtures } = require('./fixtures');
+const cold = require('./cold');
+const { ensureFixtures } = require('./fixtures');
 const {
   runWorker,
   pick,
@@ -34,7 +34,6 @@ const {
 } = require('./runner');
 const { medianWithCI, minValuesForCI } = require('./stats');
 
-const DEFAULT_FIXTURES = ['react.js.map', 'amp.js.map'];
 // A cell is marked faster/slower only when its 95% CI excludes 0 and the
 // change is at least this big. Each cell has a ~2% chance of a CI that
 // excludes 0 by luck, so a 20-cell run would often mark one; an A/A run
@@ -45,9 +44,10 @@ const { values: opts } = parseArgs({
   options: {
     base: { type: 'string', default: 'origin/main' },
     head: { type: 'string' },
-    fixtures: { type: 'string', default: DEFAULT_FIXTURES.join(',') },
+    cold: { type: 'boolean' },
+    fixtures: { type: 'string' },
     cases: { type: 'string', default: 'all' },
-    runs: { type: 'string', default: '10' },
+    runs: { type: 'string' },
     time: { type: 'string', default: '500' },
     warmup: { type: 'string', default: '200' },
     json: { type: 'string' },
@@ -56,14 +56,22 @@ const { values: opts } = parseArgs({
   },
 });
 
+const { CASES } = opts.cold ? cold : require('./cases');
+const { FIXTURES } = opts.cold ? cold : require('./fixtures');
+const DEFAULT_FIXTURES = opts.cold
+  ? Object.keys(FIXTURES)
+  : ['react.js.map', 'amp.js.map'];
+const defaultRuns = opts.cold ? 30 : 10;
+
 if (opts.help) {
   console.log(`Usage: node benchmarks/before-after.js [options]
 
+  --cold             time first use, batches and require() without warm-up
   --base <ref>       baseline commit (default: origin/main)
   --head <ref>       candidate commit (default: the working tree)
   --fixtures <list>  comma-separated, or "all" (default: ${DEFAULT_FIXTURES.join(',')})
   --cases <list>     comma-separated, or "all" (default: all)
-  --runs <n>         process pairs per case × fixture (default: 10)
+  --runs <n>         process pairs per case × fixture (default: ${defaultRuns})
   --time <ms>        measuring time per process (default: 500)
   --warmup <ms>      warm-up time per process (default: 200)
   --json <file>      also write every measurement to <file>
@@ -83,13 +91,17 @@ if (opts.list) {
   process.exit(0);
 }
 
-const fixtures = pick(opts.fixtures, Object.keys(FIXTURES), 'fixture');
+const fixtures = pick(
+  opts.fixtures ?? DEFAULT_FIXTURES.join(','),
+  Object.keys(FIXTURES),
+  'fixture'
+);
 const cases = pick(
   opts.cases,
   CASES.map((c) => c.name),
   'case'
 );
-const runs = Number(opts.runs);
+const runs = Number(opts.runs ?? defaultRuns);
 if (!(Number.isInteger(runs) && runs >= 1)) {
   console.error('--runs must be a positive whole number');
   process.exit(1);
@@ -163,8 +175,10 @@ function snapshot(ref) {
 
 function measure(side, fixture, caseName) {
   return runWorker(
-    'worker.js',
-    ['cases', side.lib, fixture, caseName, opts.time, opts.warmup],
+    opts.cold ? 'cold.js' : 'worker.js',
+    opts.cold
+      ? [side.lib, fixture, caseName]
+      : ['cases', side.lib, fixture, caseName, opts.time, opts.warmup],
     `${fixture} ${caseName} on ${side.label}`
   );
 }
@@ -173,15 +187,20 @@ const percent = (ratio) =>
   `${ratio >= 1 ? '+' : ''}${((ratio - 1) * 100).toFixed(1)}%`;
 
 async function main() {
-  await ensureFixtures(fixtures);
+  if (!opts.cold) await ensureFixtures(fixtures);
 
   const base = snapshot(opts.base);
   const head = snapshot(opts.head);
   const sameCode = base.sha === head.sha && !base.dirty && !head.dirty;
 
   const cells = [];
-  for (const fixture of fixtures) {
+  const groups = opts.cold ? ['startup', ...fixtures] : fixtures;
+  for (const fixture of groups) {
     for (const caseName of cases) {
+      if (opts.cold) {
+        const job = CASES.find((c) => c.name === caseName);
+        if (Boolean(job.load) !== (fixture === 'startup')) continue;
+      }
       cells.push({
         fixture,
         case: caseName,
@@ -291,8 +310,9 @@ async function main() {
           node,
           cpu,
           runs,
-          time: Number(opts.time),
-          warmup: Number(opts.warmup),
+          ...(opts.cold
+            ? { cold: true }
+            : { time: Number(opts.time), warmup: Number(opts.warmup) }),
           cells: cells.map((c) => ({
             fixture: c.fixture,
             case: c.case,

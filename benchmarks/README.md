@@ -40,6 +40,38 @@ change is at least 1%. `(!)` means base and head returned different results,
 or that results varied between runs. Either way, the change isn't just a
 performance change.
 
+### Small maps and cold starts
+
+Use `--cold` to measure a short-lived process. It needs no fixture downloads.
+
+```sh
+pnpm bench --cold --list
+pnpm bench --cold --cases require-main,require-generator
+pnpm bench --cold --cases read --fixtures first-300,batch-300
+pnpm bench --cold --head my-branch --runs 30 --json cold.json
+node --test benchmarks/cold.test.js
+```
+
+Each pair starts two fresh Node processes, alternating the order as above.
+The default is 30 pairs per cell. Each process runs the job once, with no
+warm-up or preliminary checksum run. The `--warmup` and `--time` options
+only affect the regular suite. Node startup and disk cache eviction are
+outside the scope of these measurements.
+
+- `require-main` and `require-generator` time the first require of the main
+  and generator files respectively, once per side per pair regardless of
+  the fixtures selected. Other jobs load the library before timing.
+- `first-30` and `first-300` time one map with 30 or 300 mappings.
+  `batch-30` and `batch-300` time **300 maps in total**, including the
+  first. Each map gets a new consumer or generator. Inputs are reused
+  synthetic single-line identity maps, so these results don't predict the
+  distribution of mappings in a particular application.
+- `read` constructs a consumer and looks up 19 evenly spaced positions.
+  `build` adds the mappings to a generator. `from-source-map` copies a
+  new consumer into a generator. `apply-source-map` builds an outer map
+  and applies an inner map to it. All three generator jobs serialize the
+  result. The worker hashes the resulting strings after timing.
+
 ### How it measures
 
 - **Every measurement is its own process** (`worker.js`). Most of the variation
