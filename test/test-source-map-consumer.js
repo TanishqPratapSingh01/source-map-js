@@ -5009,7 +5009,14 @@ test('indexed lookups give the same result as a flat map with the same mappings'
   function lookups(map) {
     var consumer = new SourceMapConsumer(map);
     return [0, 1, 2, 3, 4].map(function (column) {
-      return consumer.originalPositionFor({ line: 1, column: column });
+      return [
+        consumer.originalPositionFor({ line: 1, column: column }),
+        consumer.originalPositionFor({
+          line: 1,
+          column: column,
+          bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+        }),
+      ];
     });
   }
   function check(picked, widths) {
@@ -5145,4 +5152,41 @@ test('indexed lookups do not read a broken section that starts after the positio
   assert.throws(function () {
     consumer.originalPositionFor({ line: 1, column: 2 });
   }, /Invalid base64 digit/);
+});
+
+test('upper bounds cross empty sections but stop at unmapped segments and line breaks', () => {
+  const bias = SourceMapConsumer.LEAST_UPPER_BOUND;
+  function lookup(middle, line, column) {
+    const consumer = new SourceMapConsumer({
+      version: 3,
+      sections: [
+        section(0, 2, ['a.js'], 'AAAA;GAGA'),
+        section(1, 4, [], middle),
+        section(1, 5, ['b.js'], 'GAAA'),
+        section(2, 0, ['c.js'], 'AAAA'),
+      ],
+    });
+    return consumer.originalPositionFor({ line, column, bias }).source;
+  }
+  assert.equal(lookup('', 2, 4), 'b.js');
+  assert.equal(lookup('A', 2, 4), null);
+  assert.equal(lookup('', 1, 0), 'a.js');
+  assert.equal(lookup('', 1, 3), null);
+  assert.equal(lookup('', 2, 9), null);
+});
+
+test('upper bounds do not parse sections past the first matching segment', () => {
+  const consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      section(0, 0, [], ''),
+      section(0, 4, ['a.js'], 'CAAA'),
+      section(0, 6, [], '!'),
+    ],
+  });
+  const bias = SourceMapConsumer.LEAST_UPPER_BOUND;
+  assert.equal(
+    consumer.originalPositionFor({ line: 1, column: 2, bias }).source,
+    'a.js'
+  );
 });
