@@ -29,6 +29,53 @@ This is a library to generate and consume the source map format
 
     $ npm install source-map-js
 
+**Replacing a transitive dependency**
+
+If a package uses the synchronous `source-map` 0.6 API, you can try
+`source-map-js` without changing that package's imports. For example,
+`source-map-support@0.5.21` depends on `source-map@^0.6.0`. Target that
+dependency instead of replacing every copy of `source-map` in the project.
+Packages using the asynchronous API introduced in 0.7 need a different migration.
+
+Use one of these settings at the project root:
+
+**Yarn Classic** (`package.json`):
+
+```json
+{
+  "resolutions": {
+    "source-map-support/source-map": "npm:source-map-js@1.3.0"
+  }
+}
+```
+
+**npm** (`package.json`):
+
+```json
+{
+  "overrides": {
+    "source-map-support": {
+      "source-map": "npm:source-map-js@1.3.0"
+    }
+  }
+}
+```
+
+**pnpm 10** (`pnpm-workspace.yaml`):
+
+```yaml
+overrides:
+  'source-map-support>source-map': 'npm:source-map-js@1.3.0'
+```
+
+Run your package manager's install command, review the lockfile and run your
+tests. To check what `source-map-support` loads, run this from the project root.
+It should print `source-map-js`:
+
+```sh
+node -e "const req = require('module').createRequire(require.resolve('source-map-support')); console.log(req('source-map/package.json').name)"
+```
+
 <!-- ## Use on the Web
 
     <script src="https://raw.githubusercontent.com/mozilla/source-map/master/dist/source-map.min.js" defer></script> -->
